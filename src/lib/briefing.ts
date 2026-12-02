@@ -99,7 +99,7 @@ export async function generateBriefing(
   const genResult = await completeText({
     system: BRIEFING_SYSTEM,
     prompt: buildBriefingPrompt(committeeName, meetingDate, evidence),
-    maxTokens: 4_096,
+    maxTokens: 6_000,
   });
   totalInputTokens += genResult.inputTokens;
   totalOutputTokens += genResult.outputTokens;
@@ -128,7 +128,7 @@ export async function generateBriefing(
         evidence,
         errorMsg,
       ),
-      maxTokens: 4_096,
+      maxTokens: 6_000,
     });
     totalInputTokens += retryResult.inputTokens;
     totalOutputTokens += retryResult.outputTokens;
