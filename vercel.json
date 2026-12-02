@@ -1,0 +1,13 @@
+{
+  "functions": {
+    "src/app/api/briefings/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/briefings/[id]/generate/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/briefings/[id]/stream/route.ts": {
+      "maxDuration": 60
+    }
+  }
+}
