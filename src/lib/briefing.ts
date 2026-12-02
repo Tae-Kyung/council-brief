@@ -47,6 +47,14 @@ function extractJson(text: string): string {
   return cleaned.trim();
 }
 
+/** 토큰 추정: 한국어 1자 ≈ 1.5토큰 */
+function estimateTokens(text: string): number {
+  return Math.ceil(text.length * 1.5);
+}
+
+/** 짧은 문서는 요약 단계를 건너뛰고 원문을 직접 사용한다 */
+const DIRECT_THRESHOLD_TOKENS = 12_000;
+
 export async function generateBriefing(
   chunks: TextChunk[],
   committeeName: string,
@@ -55,24 +63,43 @@ export async function generateBriefing(
 ): Promise<GenerateBriefingResult> {
   const totalStart = Date.now();
 
-  // 1단계: 문서 압축
-  console.log("[briefing] step 1: summarizing document...");
-  const summary = await summarizeDocument(chunks, committeeName, meetingDate);
-  console.log(
-    `[briefing] step 1 done: ${summary.batchCount} batches, ` +
-    `tokens in=${summary.inputTokens} out=${summary.outputTokens}, ` +
-    `${summary.durationMs}ms`,
-  );
+  // 원문 텍스트를 페이지 마커와 함께 조립
+  const rawText = chunks
+    .map((c) => `[[p.${c.pageNumber}]]\n${c.content}`)
+    .join("\n\n---\n\n");
 
-  let totalInputTokens = summary.inputTokens;
-  let totalOutputTokens = summary.outputTokens;
+  const rawTokens = estimateTokens(rawText);
+  let evidence: string;
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let summarizeDurationMs = 0;
+
+  if (rawTokens <= DIRECT_THRESHOLD_TOKENS) {
+    // 짧은 문서: 요약 단계 건너뛰고 원문 직접 사용 (속도 최적화)
+    console.log(`[briefing] short doc (${rawTokens} tokens), skipping summarize step`);
+    evidence = rawText;
+  } else {
+    // 긴 문서: 1단계 요약
+    console.log("[briefing] step 1: summarizing document...");
+    const summary = await summarizeDocument(chunks, committeeName, meetingDate);
+    console.log(
+      `[briefing] step 1 done: ${summary.batchCount} batches, ` +
+      `tokens in=${summary.inputTokens} out=${summary.outputTokens}, ` +
+      `${summary.durationMs}ms`,
+    );
+    evidence = summary.evidence;
+    totalInputTokens = summary.inputTokens;
+    totalOutputTokens = summary.outputTokens;
+    summarizeDurationMs = summary.durationMs;
+  }
 
   // 2단계: 최종 JSON 생성
   console.log("[briefing] step 2: generating briefing JSON...");
   const genStart = Date.now();
   const genResult = await completeText({
     system: BRIEFING_SYSTEM,
-    prompt: buildBriefingPrompt(committeeName, meetingDate, summary.evidence),
+    prompt: buildBriefingPrompt(committeeName, meetingDate, evidence),
+    maxTokens: 4_096,
   });
   totalInputTokens += genResult.inputTokens;
   totalOutputTokens += genResult.outputTokens;
@@ -98,9 +125,10 @@ export async function generateBriefing(
       prompt: buildRetryPrompt(
         committeeName,
         meetingDate,
-        summary.evidence,
+        evidence,
         errorMsg,
       ),
+      maxTokens: 4_096,
     });
     totalInputTokens += retryResult.inputTokens;
     totalOutputTokens += retryResult.outputTokens;
@@ -130,7 +158,7 @@ export async function generateBriefing(
   return {
     data: validated,
     stats: {
-      summarizeDurationMs: summary.durationMs,
+      summarizeDurationMs,
       generateDurationMs,
       totalDurationMs,
       totalInputTokens,
