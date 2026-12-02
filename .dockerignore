@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+*.md
+!README.md
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+scripts/fixtures/*.pdf
+scripts/tmp/
