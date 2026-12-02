@@ -21,6 +21,19 @@ function isLocalConnection(connectionString: string): boolean {
   return /(^|@)(localhost|127\.0\.0\.1|::1)(:|\/)/.test(connectionString);
 }
 
+function stripSslMode(url: string): string {
+  // pg v8.23+에서 sslmode=require가 verify-full로 처리되어
+  // 자체 서명 인증서 연결이 실패하는 문제를 방지한다.
+  // SSL 설정은 코드의 ssl 옵션으로 제어한다.
+  try {
+    const u = new URL(url);
+    u.searchParams.delete("sslmode");
+    return u.toString();
+  } catch {
+    return url.replace(/[?&]sslmode=[^&]*/g, "");
+  }
+}
+
 function createPool(): Pool {
   const connectionString = process.env.DATABASE_URL;
 
@@ -30,14 +43,14 @@ function createPool(): Pool {
     );
   }
 
+  const isLocal = isLocalConnection(connectionString);
+
   return new Pool({
-    connectionString,
+    connectionString: isLocal ? connectionString : stripSslMode(connectionString),
     max: POOL_MAX,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 10_000,
-    // Supabase 풀러·Neon은 TLS가 필수지만 로컬 개발 DB는 대개 TLS가 없다.
-    // 운영에서는 CA 검증을 켜는 것을 권장한다(sslmode=verify-full + CA 설정).
-    ssl: isLocalConnection(connectionString) ? undefined : { rejectUnauthorized: false },
+    ssl: isLocal ? undefined : { rejectUnauthorized: false },
   });
 }
 
