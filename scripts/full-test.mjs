@@ -181,22 +181,48 @@ console.log("\nTC8: 존재하지 않는 브리핑 API");
 }
 
 // ========================================================================
-// TC9: 브리핑 AI 생성
+// TC9: 브리핑 AI 생성 (SSE stream 방식)
 // ========================================================================
-console.log("\nTC9: 브리핑 AI 생성 (60초+ 소요)");
+console.log("\nTC9: 브리핑 AI 생성 via SSE stream");
 {
   const t0 = Date.now();
-  const r = await fetchJson(`${BASE}/api/briefings/${briefingId}/generate`, { method: "POST" });
-  const elapsed = Date.now() - t0;
+  const streamRes = await fetch(`${BASE}/api/briefings/${briefingId}/stream`);
+  assert(streamRes.status === 200, "stream 연결 200");
 
-  assert(r.ok, "생성 성공", JSON.stringify(r.body)?.slice(0, 200));
+  const reader = streamRes.body.getReader();
+  const decoder = new TextDecoder();
+  let lastStage = "";
+  let streamDone = false;
 
-  if (r.ok) {
-    assert(r.body?.status === "ready", "status=ready");
-    assert(r.body?.stats?.totalInputTokens > 0, "입력 토큰 > 0");
-    assert(r.body?.stats?.totalOutputTokens > 0, "출력 토큰 > 0");
-    console.log(`  → ${elapsed}ms, in=${r.body?.stats?.totalInputTokens} out=${r.body?.stats?.totalOutputTokens}`);
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    const text = decoder.decode(value, { stream: true });
+    const lines = text.split("\n");
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      try {
+        const data = JSON.parse(line.slice(6));
+        if (data.stage === "heartbeat") continue;
+        lastStage = data.stage;
+        console.log(`  → SSE: ${data.stage} ${data.progress ?? ""}% ${data.message ?? ""}`);
+        if (data.stage === "ready") {
+          streamDone = true;
+          break;
+        }
+        if (data.stage === "failed") {
+          streamDone = true;
+          break;
+        }
+      } catch {}
+    }
+    if (streamDone) break;
   }
+
+  const elapsed = Date.now() - t0;
+  assert(lastStage === "ready", "stream 완료=ready", lastStage);
+  console.log(`  → stream 완료: ${elapsed}ms`);
 }
 
 // ========================================================================

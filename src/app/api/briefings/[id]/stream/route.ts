@@ -12,8 +12,8 @@ type Params = { params: Promise<{ id: string }> };
 /**
  * GET /api/briefings/:id/stream — SSE로 브리핑 생성 진행 상황 전송
  *
- * 클라이언트는 EventSource로 연결하여 단계별 진행 상황을 받는다.
- * 완료 시 { stage: "ready", briefingId } 이벤트를 보내고 스트림을 닫는다.
+ * Vercel Hobby 플랜에서 첫 바이트가 나가야 타임아웃이 연장되므로,
+ * 생성 중에도 heartbeat를 주기적으로 전송한다.
  */
 export async function GET(_request: Request, { params }: Params) {
   const { id } = await params;
@@ -53,7 +53,6 @@ export async function GET(_request: Request, { params }: Params) {
   }
 
   if (briefing.status !== "extracted" && briefing.status !== "uploaded") {
-    // generating 중이거나 failed인 경우 상태를 반환
     const encoder = new TextEncoder();
     const body = encoder.encode(
       `data: ${JSON.stringify({ stage: briefing.status, briefingId: id })}\n\n`,
@@ -72,11 +71,20 @@ export async function GET(_request: Request, { params }: Params) {
   const stream = new ReadableStream({
     async start(controller) {
       function send(data: Record<string, unknown>) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          // stream already closed
+        }
       }
 
+      // heartbeat: Vercel에서 연결을 유지하기 위해 주기적으로 전송
+      const heartbeat = setInterval(() => {
+        send({ stage: "heartbeat", ts: Date.now() });
+      }, 5_000);
+
       try {
-        send({ stage: "extracting", progress: 10, message: "텍스트 추출 완료" });
+        send({ stage: "started", progress: 5, message: "준비 중..." });
 
         // 청크 조회
         const chunkRows = await query<{ page_number: number; content: string }>(
@@ -95,16 +103,16 @@ export async function GET(_request: Request, { params }: Params) {
           chunkIndex: i,
         }));
 
-        send({ stage: "summarizing", progress: 30, message: "문서 압축 중..." });
+        send({ stage: "extracting", progress: 15, message: "텍스트 추출 완료" });
 
         await query(
           `UPDATE briefings SET status = 'generating', error_message = NULL WHERE id = $1`,
           [id],
         );
 
-        const meetingDateStr = String(briefing.meeting_date).split("T")[0];
+        send({ stage: "generating", progress: 30, message: "브리핑 작성 중..." });
 
-        send({ stage: "generating", progress: 50, message: "브리핑 작성 중..." });
+        const meetingDateStr = String(briefing.meeting_date).split("T")[0];
 
         const result = await generateBriefing(
           chunks,
@@ -137,6 +145,7 @@ export async function GET(_request: Request, { params }: Params) {
         send({ stage: "failed", message });
         console.error("[stream] failed:", error);
       } finally {
+        clearInterval(heartbeat);
         controller.close();
       }
     },
